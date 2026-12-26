@@ -52,8 +52,12 @@
   ];
 
   function postHost(msg) {
+    const raw = JSON.stringify(msg);
     try {
-      window.chrome?.webview?.postMessage(JSON.stringify(msg));
+      // WebView2 (Windows), WKWebView (macOS) and WebKitGTK (Linux) message bridges.
+      if (window.chrome?.webview?.postMessage) window.chrome.webview.postMessage(raw);
+      else if (window.webkit?.messageHandlers?.magpiePet) window.webkit.messageHandlers.magpiePet.postMessage(raw);
+      else window.__magpiePetPost?.(raw);
     } catch {
       // running in normal browser preview
     }

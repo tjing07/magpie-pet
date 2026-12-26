@@ -51,7 +51,9 @@
     }
   },
   "os": [
-    "win32"
+    "win32",
+    "darwin",
+    "linux"
   ],
   "repository": {
     "type": "git",

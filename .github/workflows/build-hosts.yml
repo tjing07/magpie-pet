@@ -1,0 +1,97 @@
+name: build-hosts
+
+# Builds the per-platform desktop hosts and commits them into bin/, because a Magpie plugin
+# installed from GitHub runs the files as they are in the repository (no build step on install).
+# Runs on changes to desktop-host/, or by hand from the Actions tab.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop-host/**"
+      - ".github/workflows/build-hosts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop-host/go.mod
+      - name: Build
+        working-directory: desktop-host
+        run: go build -trimpath -ldflags="-s -w" -o ../bin/magpie-pet-desktop.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-windows
+          path: bin/magpie-pet-desktop.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK3 + WebKit2GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build
+        run: |
+          mkdir -p bin
+          gcc -O2 desktop-host/linux/main.c -o bin/magpie-pet-desktop-linux \
+            $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -lm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-linux
+          path: bin/magpie-pet-desktop-linux
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          mkdir -p bin
+          swiftc -O desktop-host/macos/main.swift -o bin/magpie-pet-desktop-macos \
+            -framework Cocoa -framework WebKit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-macos
+          path: bin/magpie-pet-desktop-macos
+          if-no-files-found: error
+
+  commit:
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-windows
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-linux
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-macos
+          path: bin
+      - name: Commit rebuilt binaries
+        run: |
+          chmod +x bin/magpie-pet-desktop-linux bin/magpie-pet-desktop-macos
+          git add bin/
+          if git diff --cached --quiet; then
+            echo "bin/ unchanged"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore: rebuild native hosts [skip ci]"
+          git push
