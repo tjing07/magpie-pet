@@ -1,0 +1,19 @@
+# Local runtime / auth / user data (never commit or publish)
+tokens.json
+*token*
+*cookie*
+*secret*
+*.lock
+*.pid
+*.log
+preferences.json
+.env
+.env.*
+
+# Build / cache / debug artifacts
+__pycache__/
+*.pyc
+node_modules/
+debug_*.png
+preview*.png
+grid_inspect.png

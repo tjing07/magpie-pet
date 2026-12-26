@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Magpie Pet</title>
+  <link rel="stylesheet" href="pet.css">
+  <script src="cat-rig.js" defer></script>
+  <script src="pet.js" defer></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Compact Floating Quota Bubble Card (appears above kitten on click) -->
+    <section id="card-popover" class="card-popover" hidden>
+      <div class="card-panel">
+        <header class="card-head">
+          <div class="card-title">
+            <span class="paw-badge" aria-hidden="true">🐾</span>
+            <span id="card-title-text">Magpie 额度</span>
+          </div>
+          <div class="card-btns">
+            <button id="btn-card-refresh" class="mini-btn" type="button">刷新</button>
+            <button id="btn-card-close" class="mini-btn mini-close" type="button" aria-label="关闭">×</button>
+          </div>
+        </header>
+        <div id="card-list" class="card-list"></div>
+      </div>
+      <div class="card-arrow" aria-hidden="true"></div>
+    </section>
+
+    <!-- Floating Context Menu (appears above pet on right-click) -->
+    <nav id="ctx-menu" class="ctx-menu" hidden>
+      <div class="ctx-section-title">切换小老虎</div>
+      <div id="ctx-skins" class="ctx-grid"></div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-section-title">萌宠大小</div>
+      <div id="ctx-scales" class="ctx-scales"></div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-section-title">动作演示 / 逗逗它</div>
+      <div id="ctx-actions" class="ctx-chips"></div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-row-btns">
+        <button id="ctx-autowalk" class="ctx-btn" type="button">自动走动: 关</button>
+        <button id="ctx-top" class="ctx-btn" type="button">置顶: 开</button>
+        <button id="ctx-quit" class="ctx-btn ctx-danger" type="button">关闭萌宠</button>
+      </div>
+    </nav>
+
+    <!-- 60 FPS Interactive Animated Tiger Stage -->
+    <div id="pet-stage" class="pet-stage"></div>
+  </div>
+</body>
+</html>

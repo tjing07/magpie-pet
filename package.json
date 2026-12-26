@@ -1,0 +1,62 @@
+{
+  "name": "magpie-pet",
+  "version": "1.0.0",
+  "description": "Magpie 桌面萌宠插件：透明悬浮小老虎实时显示模型额度与 Agent 状态 / A floating desktop pet tiger for Magpie that shows model quota and agent activity (Windows)",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "hooks.mjs",
+    "icon.svg",
+    "lib",
+    "page",
+    "bin",
+    "desktop-host",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "magpie-pet",
+    "desktop-pet",
+    "quota",
+    "pet",
+    "tiger",
+    "windows"
+  ],
+  "license": "MIT",
+  "magpie": {
+    "name": "桌面萌宠",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSJub25lIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0idGJnIiB4MT0iOCIgeTE9IjYiIHgyPSI1NiIgeTI9IjU4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkNBNkIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjRjI4QTJFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iNTYiIGhlaWdodD0iNTYiIHJ4PSIxNiIgZmlsbD0idXJsKCN0YmcpIi8+CiAgPGNpcmNsZSBjeD0iMTkiIGN5PSIyMSIgcj0iNy41IiBmaWxsPSIjRjI5NDMzIiBzdHJva2U9IiM2QjM3MTYiIHN0cm9rZS13aWR0aD0iMi4yIi8+CiAgPGNpcmNsZSBjeD0iMTkuNSIgY3k9IjIxLjUiIHI9IjQiIGZpbGw9IiNGOUIyQjIiLz4KICA8Y2lyY2xlIGN4PSI0NSIgY3k9IjIxIiByPSI3LjUiIGZpbGw9IiNGMjk0MzMiIHN0cm9rZT0iIzZCMzcxNiIgc3Ryb2tlLXdpZHRoPSIyLjIiLz4KICA8Y2lyY2xlIGN4PSI0NC41IiBjeT0iMjEuNSIgcj0iNCIgZmlsbD0iI0Y5QjJCMiIvPgogIDxlbGxpcHNlIGN4PSIzMiIgY3k9IjM0IiByeD0iMTgiIHJ5PSIxNSIgZmlsbD0iI0ZGQkQ1OSIgc3Ryb2tlPSIjNkIzNzE2IiBzdHJva2Utd2lkdGg9IjIuMiIvPgogIDxwYXRoIGQ9Ik0yNyAyMyBRMzIgMjQuNSAzNyAyMyBNMjggMjcgUTMyIDI4LjIgMzYgMjcgTTMyIDIyLjUgTDMyIDI3LjUiIHN0cm9rZT0iIzZEMzQxMiIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8ZWxsaXBzZSBjeD0iMzIiIGN5PSI0MCIgcng9IjEwIiByeT0iNi41IiBmaWxsPSIjRkZGOUVGIi8+CiAgPGNpcmNsZSBjeD0iMjQuNSIgY3k9IjM0IiByPSIyLjciIGZpbGw9IiMzQjIwMEUiLz4KICA8Y2lyY2xlIGN4PSIzOS41IiBjeT0iMzQiIHI9IjIuNyIgZmlsbD0iIzNCMjAwRSIvPgogIDxjaXJjbGUgY3g9IjI1LjMiIGN5PSIzMy4xIiByPSIwLjkiIGZpbGw9IiNGRkZGRkYiLz4KICA8Y2lyY2xlIGN4PSI0MC4zIiBjeT0iMzMuMSIgcj0iMC45IiBmaWxsPSIjRkZGRkZGIi8+CiAgPHBhdGggZD0iTTMwIDM3LjggTDM0IDM3LjggTDMyIDM5LjggWiIgZmlsbD0iI0YwN0U5MCIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iNTEuNSIgcj0iNS41IiBmaWxsPSIjMTU5OTU3Ii8+Cjwvc3ZnPgo=",
+    "summary": {
+      "en": "Floating desktop pet tiger showing Magpie model quota and live agent activity, with a sidebar control panel (Windows).",
+      "zh": "桌面悬浮小老虎，实时显示 Magpie 模型额度与 Agent 状态，带侧边栏控制面板（Windows）。"
+    },
+    "hooks": "./hooks.mjs",
+    "page": {
+      "title": "Magpie Pet",
+      "titles": {
+        "zh": "桌面萌宠",
+        "zh-TW": "桌面萌寵",
+        "ja": "デスクトップペット",
+        "de": "Desktop-Haustier"
+      },
+      "file": "page/entry.html",
+      "icon": "icon.svg",
+      "service": {
+        "port": 38425,
+        "option": "port"
+      }
+    }
+  },
+  "os": [
+    "win32"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tjing07/magpie-pet.git"
+  },
+  "homepage": "https://github.com/tjing07/magpie-pet#readme",
+  "author": "tjing07"
+}

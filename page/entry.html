@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌面萌宠</title>
+  <script src="_magpie/bridge.js"></script>
+  <script src="entry.js" defer></script>
+  <style>
+    body {
+      font: 14px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      display: grid;
+      place-content: center;
+      min-height: 80vh;
+      margin: 0;
+      text-align: center;
+      background: var(--magpie-bg, transparent);
+      color: var(--magpie-fg, CanvasText);
+    }
+    .pulse {
+      display: block;
+      margin: 0 auto 14px;
+      width: 26px;
+      height: 26px;
+      border: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+      border-top-color: #f2845c;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h2 { margin: 0 0 6px; font-size: 16px; }
+    p { margin: 0; color: var(--magpie-muted, GrayText); }
+    button {
+      margin-top: 14px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--magpie-line, #ccc);
+      background: var(--magpie-card, transparent);
+      color: inherit;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="pulse" aria-hidden="true"></span>
+    <h2>桌面萌宠</h2>
+    <p id="state">正在连接 Magpie Pet 本地控制服务…</p>
+  </main>
+</body>
+</html>
