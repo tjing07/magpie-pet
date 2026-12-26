@@ -113,7 +113,8 @@ static gboolean pointer_position(int *x, int *y) {
   GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
   GdkDevice *device = seat ? gdk_seat_get_pointer(seat) : NULL;
   if (!device) return FALSE;
-  return gdk_device_get_position(device, NULL, x, y);
+  gdk_device_get_position(device, NULL, x, y);
+  return TRUE;
 }
 
 static gboolean pointer_button_down(void) {
