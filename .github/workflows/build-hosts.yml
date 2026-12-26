@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-hosts-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -55,11 +59,13 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+      - name: Build universal (arm64 + x86_64)
         run: |
           mkdir -p bin
-          swiftc -O desktop-host/macos/main.swift -o bin/magpie-pet-desktop-macos \
-            -framework Cocoa -framework WebKit
+          swiftc -O desktop-host/macos/main.swift -o /tmp/host-arm64 -framework Cocoa -framework WebKit
+          swiftc -O -target x86_64-apple-macos11 desktop-host/macos/main.swift -o /tmp/host-x86_64 -framework Cocoa -framework WebKit
+          lipo -create /tmp/host-arm64 /tmp/host-x86_64 -output bin/magpie-pet-desktop-macos
+          lipo -info bin/magpie-pet-desktop-macos
       - uses: actions/upload-artifact@v4
         with:
           name: host-macos
