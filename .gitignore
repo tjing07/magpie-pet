@@ -17,3 +17,6 @@ node_modules/
 debug_*.png
 preview*.png
 grid_inspect.png
+
+# Build leftovers
+*~
