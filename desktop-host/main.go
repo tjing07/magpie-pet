@@ -40,6 +40,10 @@ var (
 	procLoadCursorW             = user32.NewProc("LoadCursorW")
 	procGetCursorPos            = user32.NewProc("GetCursorPos")
 	procGetDpiForWindow         = user32.NewProc("GetDpiForWindow")
+	procMonitorFromWindow      = user32.NewProc("MonitorFromWindow")
+	procMonitorFromPoint       = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW        = user32.NewProc("GetMonitorInfoW")
+	procGetDpiForMonitor       = shcore.NewProc("GetDpiForMonitor")
 	procSetProcessDpiAwareness  = shcore.NewProc("SetProcessDpiAwareness")
 	procGetModuleHandleW        = kernel32.NewProc("GetModuleHandleW")
 	procCreateMutexW            = kernel32.NewProc("CreateMutexW")
@@ -70,6 +74,10 @@ const (
 
 	SM_CXSCREEN = 0
 	SM_CYSCREEN = 1
+
+	MONITOR_DEFAULTTONEAREST = 2
+
+	WM_DISPLAYCHANGE = 0x007E
 
 	SWP_NOSIZE     = 0x0001
 	SWP_NOMOVE     = 0x0002
@@ -121,14 +129,30 @@ type MARGINS struct {
 	CyBottomHeight int32
 }
 
+type MONITORINFO struct {
+	CbSize    uint32
+	RcMonitor RECT
+	RcWork    RECT
+	DwFlags   uint32
+}
+
+// monitorRect is the physical-pixel rectangle of the monitor a window sits on, plus that
+// monitor's DPI scale. Page coordinates are logical (CSS) pixels relative to this rectangle's
+// top-left, so every monitor works on its own without mixing up coordinates.
+type monitorRect struct {
+	left, top, right, bottom int32
+	scale                    float64
+}
+
 type hostMessage struct {
-	Type         string `json:"type"`
-	Width        int32  `json:"width"`
-	Height       int32  `json:"height"`
-	X            int32  `json:"x"`
-	Y            int32  `json:"y"`
-	AnchorBottom bool   `json:"anchorBottom"`
-	Top          bool   `json:"top"`
+	Type         string  `json:"type"`
+	Width        int32   `json:"width"`
+	Height       int32   `json:"height"`
+	X            int32   `json:"x"`
+	Y            int32   `json:"y"`
+	AnchorBottom bool    `json:"anchorBottom"`
+	Top          bool    `json:"top"`
+	Screen       []int32 `json:"screen"`
 }
 
 var (
@@ -136,6 +160,8 @@ var (
 	chromium *edge.Chromium
 	isTop    = true
 	uiQueue  = make(chan func(), 64)
+	// Monitor the window sat on when it was last reported to the page.
+	lastReportedMonitor monitorRect
 )
 
 func dpiScale(hwnd uintptr) float64 {
@@ -154,31 +180,116 @@ func getScreenSize() (int32, int32) {
 	return int32(sw), int32(sh)
 }
 
+// monitorForWindow returns the monitor that currently holds hwnd. MonitorFromWindow follows the
+// window across monitors, so this stays right after a drag to another display.
+func monitorForWindow(hwnd uintptr) monitorRect {
+	var info MONITORINFO
+	info.CbSize = uint32(unsafe.Sizeof(info))
+	mon, _, _ := procMonitorFromWindow.Call(hwnd, MONITOR_DEFAULTTONEAREST)
+	if mon != 0 && procGetMonitorInfoW.Find() == nil {
+		procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&info)))
+	}
+	if info.RcMonitor.Right <= info.RcMonitor.Left || info.RcMonitor.Bottom <= info.RcMonitor.Top {
+		sw, sh := getScreenSize()
+		info.RcMonitor = RECT{0, 0, sw, sh}
+	}
+	return monitorRect{
+		left:   info.RcMonitor.Left,
+		top:    info.RcMonitor.Top,
+		right:  info.RcMonitor.Right,
+		bottom: info.RcMonitor.Bottom,
+		scale:  dpiScale(hwnd),
+	}
+}
+
 func getWindowRect(hwnd uintptr) RECT {
 	var r RECT
 	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	return r
 }
 
+// pointArg packs a virtual-screen point into the single 64-bit register the Win32 API takes a
+// POINT by value in (low 32 bits x, high 32 bits y).
+func pointArg(x, y int32) uintptr {
+	return uintptr(uint32(x)) | uintptr(uint32(y))<<32
+}
+
+// monitorAtPoint returns the monitor nearest the given virtual-screen point.
+func monitorAtPoint(x, y int32) (monitorRect, bool) {
+	var info MONITORINFO
+	info.CbSize = uint32(unsafe.Sizeof(info))
+	mon, _, _ := procMonitorFromPoint.Call(pointArg(x, y), MONITOR_DEFAULTTONEAREST)
+	if mon == 0 || procGetMonitorInfoW.Find() != nil {
+		return monitorRect{}, false
+	}
+	procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&info)))
+	if info.RcMonitor.Right <= info.RcMonitor.Left || info.RcMonitor.Bottom <= info.RcMonitor.Top {
+		return monitorRect{}, false
+	}
+	return monitorRect{
+		left:   info.RcMonitor.Left,
+		top:    info.RcMonitor.Top,
+		right:  info.RcMonitor.Right,
+		bottom: info.RcMonitor.Bottom,
+		scale:  dpiForMonitor(mon),
+	}, true
+}
+
+// dpiForMonitor asks the system for a monitor's DPI.
+func dpiForMonitor(mon uintptr) float64 {
+	dpi := uintptr(96)
+	if mon != 0 && procGetDpiForMonitor.Find() == nil {
+		var dx, dy uintptr
+		procGetDpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy)))
+		if dx > 0 {
+			dpi = dx
+		}
+	}
+	return float64(dpi) / 96.0
+}
+
+func clampWithin(x, y *int32, w, h int32, mon monitorRect) {
+	margin := int32(36 * mon.scale)
+	if *x < mon.left {
+		*x = mon.left
+	}
+	if *y < mon.top {
+		*y = mon.top
+	}
+	if *x+w > mon.right {
+		*x = mon.right - w
+	}
+	if *y+h > mon.bottom-margin {
+		*y = mon.bottom - h - margin
+	}
+	if *x < mon.left {
+		*x = mon.left
+	}
+	if *y < mon.top {
+		*y = mon.top
+	}
+}
+
 func clampPos(x, y, w, h int32) (int32, int32) {
-	sw, sh := getScreenSize()
-	if x < 0 {
-		x = 0
+	mon := monitorForWindow(mainHwnd)
+	margin := int32(36 * mon.scale)
+	if x < mon.left {
+		x = mon.left
 	}
-	if y < 0 {
-		y = 0
+	if y < mon.top {
+		y = mon.top
 	}
-	if x+w > sw {
-		x = sw - w
+	if x+w > mon.right {
+		x = mon.right - w
 	}
-	if y+h > sh-36 {
-		y = sh - h - 36
+	if y+h > mon.bottom-margin {
+		y = mon.bottom - h - margin
 	}
-	if x < 0 {
-		x = 0
+	if x < mon.left {
+		x = mon.left
 	}
-	if y < 0 {
-		y = 0
+	if y < mon.top {
+		y = mon.top
 	}
 	return x, y
 }
@@ -198,14 +309,30 @@ func reportPosition() {
 		return
 	}
 	r := getWindowRect(mainHwnd)
-	scale := dpiScale(mainHwnd)
-	// Report anchor position of the bottom-center (kitten area) in logical CSS pixels
-	bw := float64(r.Right-r.Left) / scale
-	bh := float64(r.Bottom-r.Top) / scale
-	lx := float64(r.Left) / scale
-	ly := float64(r.Top) / scale
+	mon := monitorForWindow(mainHwnd)
+	// Logical position relative to the monitor the pet sits on, the space the page works in.
+	lx := float64(r.Left-mon.left) / mon.scale
+	ly := float64(r.Top-mon.top) / mon.scale
+	bw := float64(r.Right-r.Left) / mon.scale
+	bh := float64(r.Bottom-r.Top) / mon.scale
+	// Display first: the page stamps the saved position with the monitor origin it reports.
+	sendDisplayInfo()
 	js := fmt.Sprintf("window.__onHostMoved && window.__onHostMoved(%d, %d, %d, %d);",
 		int(lx+0.5), int(ly+0.5), int(bw+0.5), int(bh+0.5))
+	chromium.Eval(js)
+}
+
+// sendDisplayInfo hands the page the size of the monitor the pet is on, in logical pixels.
+func sendDisplayInfo() {
+	if mainHwnd == 0 || chromium == nil {
+		return
+	}
+	mon := monitorForWindow(mainHwnd)
+	sw := float64(mon.right-mon.left) / mon.scale
+	sh := float64(mon.bottom-mon.top) / mon.scale
+	// The monitor's physical origin identifies the display across a restart.
+	js := fmt.Sprintf("window.__onHostDisplay && window.__onHostDisplay(%d, %d, %d, %d);",
+		int(sw+0.5), int(sh+0.5), mon.left, mon.top)
 	chromium.Eval(js)
 }
 
@@ -215,6 +342,10 @@ func handleJSMessage(raw string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2Web
 		return
 	}
 	switch m.Type {
+	case "hello":
+		runOnUI(func() {
+			reportPosition()
+		})
 	case "drag":
 		runOnUI(func() {
 			procReleaseCapture.Call()
@@ -246,14 +377,33 @@ func handleJSMessage(raw string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2Web
 				chromium.Resize()
 			}
 		})
-	case "move":
+	case "place":
+		// Restore a position saved on a specific monitor (identified by its origin), if that
+		// monitor is still attached; otherwise fall back to the monitor the pet is on now.
 		runOnUI(func() {
-			scale := dpiScale(mainHwnd)
+			mon := monitorForWindow(mainHwnd)
+			if len(m.Screen) == 2 {
+				if target, ok := monitorAtPoint(m.Screen[0]+1, m.Screen[1]+1); ok && target.left == m.Screen[0] && target.top == m.Screen[1] {
+					mon = target
+				}
+			}
 			r := getWindowRect(mainHwnd)
 			w := r.Right - r.Left
 			h := r.Bottom - r.Top
-			nx := int32(float64(m.X)*scale + 0.5)
-			ny := int32(float64(m.Y)*scale + 0.5)
+			nx := mon.left + int32(float64(m.X)*mon.scale+0.5)
+			ny := mon.top + int32(float64(m.Y)*mon.scale+0.5)
+			clampWithin(&nx, &ny, w, h, mon)
+			procSetWindowPos.Call(mainHwnd, 0, uintptr(nx), uintptr(ny), 0, 0, SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)
+			reportPosition()
+		})
+	case "move":
+		runOnUI(func() {
+			mon := monitorForWindow(mainHwnd)
+			r := getWindowRect(mainHwnd)
+			w := r.Right - r.Left
+			h := r.Bottom - r.Top
+			nx := mon.left + int32(float64(m.X)*mon.scale+0.5)
+			ny := mon.top + int32(float64(m.Y)*mon.scale+0.5)
 			nx, ny = clampPos(nx, ny, w, h)
 			procSetWindowPos.Call(mainHwnd, 0, uintptr(nx), uintptr(ny), 0, 0, SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)
 		})
@@ -262,10 +412,9 @@ func handleJSMessage(raw string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2Web
 			r := getWindowRect(mainHwnd)
 			w := r.Right - r.Left
 			h := r.Bottom - r.Top
-			sw, sh := getScreenSize()
-			scale := dpiScale(mainHwnd)
-			nx := sw - w - int32(28*scale)
-			ny := sh - h - int32(64*scale)
+			mon := monitorForWindow(mainHwnd)
+			nx := mon.right - w - int32(28*mon.scale)
+			ny := mon.bottom - h - int32(64*mon.scale)
 			nx, ny = clampPos(nx, ny, w, h)
 			procSetWindowPos.Call(mainHwnd, 0, uintptr(nx), uintptr(ny), 0, 0, SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)
 			reportPosition()
@@ -301,6 +450,9 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case WM_EXITSIZEMOVE:
+		reportPosition()
+		return 0
+	case WM_DISPLAYCHANGE:
 		reportPosition()
 		return 0
 	case WM_APP_RUN:
@@ -479,6 +631,13 @@ func main() {
 		for range ticker.C {
 			if mainHwnd == 0 || chromium == nil {
 				return
+			}
+			// The window may land on another monitor (drag, OS window move, resolution change):
+			// tell the page its new monitor size and monitor-relative position.
+			mon := monitorForWindow(mainHwnd)
+			if mon != lastReportedMonitor {
+				lastReportedMonitor = mon
+				runOnUI(func() { reportPosition() })
 			}
 			var pt POINT
 			procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))

@@ -43,6 +43,7 @@ static int g_drag_win_y;
 static double g_last_mouse_x = -9999;
 static double g_last_mouse_y = -9999;
 static gboolean g_last_inside = FALSE;
+static GdkRectangle g_last_monitor = {-1, -1, -1, -1};
 
 // ---- tiny JSON readers (the page sends flat objects from JSON.stringify) ---------------------
 
@@ -72,6 +73,26 @@ static gboolean json_bool(const char *json, const char *key, gboolean fallback) 
   return fallback;
 }
 
+// Reads a two-number array field like "screen":[-1920,0] into out[0], out[1].
+static gboolean json_pair(const char *json, const char *key, int *out) {
+  char pattern[64];
+  snprintf(pattern, sizeof pattern, "\"%s\":[", key);
+  const char *p = strstr(json, pattern);
+  if (!p) return FALSE;
+  p += strlen(pattern);
+  while (*p == ' ') p++;
+  char *end = NULL;
+  long first = strtol(p, &end, 10);
+  if (end == p) return FALSE;
+  p = end;
+  while (*p == ',' || *p == ' ') p++;
+  long second = strtol(p, &end, 10);
+  if (end == p) return FALSE;
+  out[0] = (int)first;
+  out[1] = (int)second;
+  return TRUE;
+}
+
 static gboolean json_string(const char *json, const char *key, char *out, size_t out_size) {
   const char *p = find_field(json, key, "\"");
   if (!p) return FALSE;
@@ -83,7 +104,7 @@ static gboolean json_string(const char *json, const char *key, char *out, size_t
 
 // ---- screen, window and pointer geometry ----------------------------------------------------
 
-static void screen_bounds(int *width, int *height) {
+static void primary_bounds(int *width, int *height) {
   GdkDisplay *display = gdk_display_get_default();
   GdkMonitor *monitor = display ? gdk_display_get_primary_monitor(display) : NULL;
   if (!monitor && display) monitor = gdk_display_get_monitor(display, 0);
@@ -98,15 +119,55 @@ static void window_rect(int *x, int *y, int *width, int *height) {
   gtk_window_get_size(GTK_WINDOW(g_window), width, height);
 }
 
+// The monitor the window currently sits on: the pet page works in coordinates relative to this
+// rectangle, so walking stays on the display the pet was dragged to.
+static void current_monitor_rect(GdkRectangle *out) {
+  out->x = 0;
+  out->y = 0;
+  out->width = 1920;
+  out->height = 1080;
+  GdkDisplay *display = gdk_display_get_default();
+  if (!display) return;
+  GdkWindow *gdk_window = gtk_widget_get_window(g_window);
+  GdkMonitor *monitor = gdk_window ? gdk_display_get_monitor_at_window(display, gdk_window) : NULL;
+  if (!monitor) monitor = gdk_display_get_primary_monitor(display);
+  if (!monitor) monitor = gdk_display_get_monitor(display, 0);
+  if (monitor) gdk_monitor_get_geometry(monitor, out);
+}
+
+// Bounding box of every monitor: dragging may cross from one display to another.
+static void union_monitor_rect(GdkRectangle *out) {
+  current_monitor_rect(out);
+  GdkDisplay *display = gdk_display_get_default();
+  if (!display) return;
+  int count = gdk_display_get_n_monitors(display);
+  for (int i = 0; i < count; i++) {
+    GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+    if (!monitor) continue;
+    GdkRectangle geo;
+    gdk_monitor_get_geometry(monitor, &geo);
+    int right = geo.x + geo.width > out->x + out->width ? geo.x + geo.width : out->x + out->width;
+    int bottom = geo.y + geo.height > out->y + out->height ? geo.y + geo.height : out->y + out->height;
+    if (geo.x < out->x) out->x = geo.x;
+    if (geo.y < out->y) out->y = geo.y;
+    out->width = right - out->x;
+    out->height = bottom - out->y;
+  }
+}
+
+static void clamp_position_within(int *x, int *y, int width, int height, const GdkRectangle *area) {
+  if (*x < area->x) *x = area->x;
+  if (*y < area->y) *y = area->y;
+  if (*x + width > area->x + area->width) *x = area->x + area->width - width;
+  if (*y + height > area->y + area->height - 36) *y = area->y + area->height - height - 36;
+  if (*x < area->x) *x = area->x;
+  if (*y < area->y) *y = area->y;
+}
+
 static void clamp_position(int *x, int *y, int width, int height) {
-  int screen_w, screen_h;
-  screen_bounds(&screen_w, &screen_h);
-  if (*x < 0) *x = 0;
-  if (*y < 0) *y = 0;
-  if (*x + width > screen_w) *x = screen_w - width;
-  if (*y + height > screen_h - 36) *y = screen_h - height - 36;
-  if (*x < 0) *x = 0;
-  if (*y < 0) *y = 0;
+  GdkRectangle area;
+  current_monitor_rect(&area);
+  clamp_position_within(x, y, width, height, &area);
 }
 
 static gboolean pointer_position(int *x, int *y) {
@@ -132,12 +193,57 @@ static void eval_js(const char *script) {
   webkit_web_view_evaluate_javascript(g_web, script, -1, NULL, NULL, NULL, NULL, NULL);
 }
 
+static void send_display_info(void) {
+  GdkRectangle area;
+  current_monitor_rect(&area);
+  // The monitor's origin identifies the display across a restart.
+  char script[180];
+  snprintf(script, sizeof script, "window.__onHostDisplay && window.__onHostDisplay(%d, %d, %d, %d);",
+           area.width, area.height, area.x, area.y);
+  eval_js(script);
+}
+
+static void report_position(void);
+
+// place_on_monitor moves the window to (x, y) on the monitor whose origin is (origin_x, origin_y),
+// falling back to the current monitor when that display is gone.
+static void place_on_monitor(int x, int y, gboolean have_origin, int origin_x, int origin_y) {
+  GdkRectangle area;
+  current_monitor_rect(&area);
+  if (have_origin) {
+    GdkDisplay *display = gdk_display_get_default();
+    int count = display ? gdk_display_get_n_monitors(display) : 0;
+    for (int i = 0; i < count; i++) {
+      GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+      if (!monitor) continue;
+      GdkRectangle geo;
+      gdk_monitor_get_geometry(monitor, &geo);
+      if (geo.x == origin_x && geo.y == origin_y) {
+        area = geo;
+        break;
+      }
+    }
+  }
+  int width = 0, height = 0, old_x = 0, old_y = 0;
+  window_rect(&old_x, &old_y, &width, &height);
+  int nx = area.x + x;
+  int ny = area.y + y;
+  clamp_position_within(&nx, &ny, width, height, &area);
+  gtk_window_move(GTK_WINDOW(g_window), nx, ny);
+  report_position();
+}
+
 static void report_position(void) {
   if (!g_window || !g_web) return;
+  GdkRectangle area;
+  current_monitor_rect(&area);
   int x, y, width, height;
   window_rect(&x, &y, &width, &height);
+  // Display first: the page stamps the saved position with the monitor origin it reports.
+  send_display_info();
   char script[192];
-  snprintf(script, sizeof script, "window.__onHostMoved && window.__onHostMoved(%d, %d, %d, %d);", x, y, width, height);
+  snprintf(script, sizeof script, "window.__onHostMoved && window.__onHostMoved(%d, %d, %d, %d);",
+           x - area.x, y - area.y, width, height);
   eval_js(script);
 }
 
@@ -155,19 +261,24 @@ static void resize_window(int width, int height, gboolean anchor_bottom) {
 }
 
 static void move_window(int x, int y) {
+  GdkRectangle area;
+  current_monitor_rect(&area);
   int old_x, old_y, width, height;
   window_rect(&old_x, &old_y, &width, &height);
-  clamp_position(&x, &y, width, height);
-  gtk_window_move(GTK_WINDOW(g_window), x, y);
+  int nx = area.x + x;
+  int ny = area.y + y;
+  clamp_position_within(&nx, &ny, width, height, &area);
+  gtk_window_move(GTK_WINDOW(g_window), nx, ny);
 }
 
 static void reset_position(void) {
-  int screen_w, screen_h, x, y, width, height;
-  screen_bounds(&screen_w, &screen_h);
+  GdkRectangle area;
+  current_monitor_rect(&area);
+  int x, y, width, height;
   window_rect(&x, &y, &width, &height);
-  int nx = screen_w - width - 28;
-  int ny = screen_h - height - 64;
-  clamp_position(&nx, &ny, width, height);
+  int nx = area.x + area.width - width - 28;
+  int ny = area.y + area.height - height - 64;
+  clamp_position_within(&nx, &ny, width, height, &area);
   gtk_window_move(GTK_WINDOW(g_window), nx, ny);
   report_position();
 }
@@ -185,7 +296,9 @@ static gboolean drag_tick(gpointer data) {
   int ny = g_drag_win_y + (int)lround(py - g_drag_mouse_y);
   int x, y, width, height;
   window_rect(&x, &y, &width, &height);
-  clamp_position(&nx, &ny, width, height);
+  GdkRectangle union_area;
+  union_monitor_rect(&union_area);
+  clamp_position_within(&nx, &ny, width, height, &union_area);
   gtk_window_move(GTK_WINDOW(g_window), nx, ny);
   return G_SOURCE_CONTINUE;
 }
@@ -211,7 +324,13 @@ static void on_script_message(WebKitUserContentManager *manager, WebKitJavascrip
 
   char type[32];
   if (json_string(raw, "type", type, sizeof type)) {
-    if (!strcmp(type, "drag")) {
+    int screen_pair[2] = {0, 0};
+    gboolean has_screen = json_pair(raw, "screen", screen_pair);
+    if (!strcmp(type, "hello")) {
+      report_position();
+    } else if (!strcmp(type, "place")) {
+      place_on_monitor(json_int(raw, "x", 0), json_int(raw, "y", 0), has_screen, screen_pair[0], screen_pair[1]);
+    } else if (!strcmp(type, "drag")) {
       start_drag();
     } else if (!strcmp(type, "resize")) {
       resize_window(json_int(raw, "width", 0), json_int(raw, "height", 0),
@@ -235,6 +354,13 @@ static void on_script_message(WebKitUserContentManager *manager, WebKitJavascrip
 static gboolean gaze_tick(gpointer data) {
   (void)data;
   if (!g_window || !g_web) return G_SOURCE_CONTINUE;
+  GdkRectangle monitor_now;
+  current_monitor_rect(&monitor_now);
+  if (monitor_now.x != g_last_monitor.x || monitor_now.y != g_last_monitor.y ||
+      monitor_now.width != g_last_monitor.width || monitor_now.height != g_last_monitor.height) {
+    g_last_monitor = monitor_now;
+    report_position();
+  }
   int px = 0, py = 0;
   if (!pointer_position(&px, &py)) return G_SOURCE_CONTINUE;
   int x, y, width, height;
@@ -375,7 +501,7 @@ int main(int argc, char **argv) {
   gtk_widget_show_all(g_window);
 
   int screen_w, screen_h;
-  screen_bounds(&screen_w, &screen_h);
+  primary_bounds(&screen_w, &screen_h);
   int init_x = screen_w - 236 - 28;
   int init_y = screen_h - 226 - 64;
   clamp_position(&init_x, &init_y, 236, 226);

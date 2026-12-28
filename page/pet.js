@@ -117,9 +117,19 @@
   let lastTaskFinishedSeq = -1;
   let lastFinishWalkAt = 0;
 
+  // Size of the monitor the pet currently sits on, in logical (CSS) pixels, as reported by the
+  // host. Pet coordinates are relative to that monitor's top-left corner, so walking stays on
+  // the display the pet is on, even with several monitors of different sizes or scales.
+  let hostScreen = null;
+  window.__onHostDisplay = (sw, sh, mx, my) => {
+    const w = Number(sw);
+    const h = Number(sh);
+    if (w > 0 && h > 0) hostScreen = { sw: w, sh: h, mx: Number(mx) || 0, my: Number(my) || 0 };
+  };
+
   function getScreenBounds(winW, winH) {
-    const sw = Number(window.screen?.width) || 1920;
-    const sh = Number(window.screen?.height) || 1080;
+    const sw = hostScreen?.sw || Number(window.screen?.width) || 1920;
+    const sh = hostScreen?.sh || Number(window.screen?.height) || 1080;
     return {
       sw,
       sh,
@@ -148,15 +158,9 @@
   }
 
   function readLiveOriginPos() {
-    // Prefer actual live WebView2 window coordinates so walk always starts from true on-screen spot
-    if (
-      Number.isFinite(window.screenX) &&
-      Number.isFinite(window.screenY) &&
-      window.screenX > -10000 &&
-      window.screenY > -10000
-    ) {
-      return [Math.round(window.screenX), Math.round(window.screenY)];
-    }
+    // The host reports the live window position through __onHostMoved (and answers `hello` on
+    // load). window.screenX/screenY are virtual-screen coordinates across all monitors, which
+    // do not match the monitor-relative numbers the host expects back, so they are not used.
     if (!walkHasPos) syncCurrentPosFromConfig(state?.config?.pos);
     return [Math.round(walkX), Math.round(walkY)];
   }
@@ -348,8 +352,16 @@
     walkX = compactX;
     walkY = compactY;
     walkHasPos = true;
-    api("/api/pet-sync", { pid: Number(pid) || undefined, pos: [compactX, compactY] }).catch(() => {});
+    // The host's first report (answering `hello`) describes its own default placement; keep it
+    // out of the saved config so the position restore below is not overwritten before it runs.
+    if (!initializedPos) return;
+    const screen = hostScreen ? [hostScreen.mx, hostScreen.my] : undefined;
+    api("/api/pet-sync", { pid: Number(pid) || undefined, pos: [compactX, compactY], screen }).catch(() => {});
   };
+
+  // Ask the host for the current monitor size and window position (it answers with
+  // __onHostDisplay and __onHostMoved).
+  postHost({ type: "hello" });
 
   function resizeWindowForPanel() {
     const { winW, winH } = getCompactSize();
@@ -941,7 +953,8 @@
         lastResetPosKey = posKey;
         syncCurrentPosFromConfig(cfg.pos);
         if (Array.isArray(cfg.pos) && cfg.pos.length === 2) {
-          postHost({ type: "move", x: cfg.pos[0], y: cfg.pos[1] });
+          // Place on the monitor the position was saved on (falls back to the current one).
+          postHost({ type: "place", x: cfg.pos[0], y: cfg.pos[1], screen: Array.isArray(cfg.screen) ? cfg.screen : null });
         }
       } else if (posKey === "null" && lastResetPosKey !== "null") {
         lastResetPosKey = posKey;

@@ -30,24 +30,22 @@ func logLine(_ text: String) {
   FileHandle.standardError.write((text + "\n").data(using: .utf8)!)
 }
 
-// Logical (CSS px) top-down coordinates: x from the primary screen's left edge, y from its top.
-// The pet page saves the window position in this space and posts it back in `move`.
-func topDownY(fromCocoa cocoaY: CGFloat, height: CGFloat) -> CGFloat {
-  let primary = NSScreen.screens.first ?? NSScreen.main!
-  return primary.frame.maxY - (cocoaY + height)
-}
-
-func cocoaY(fromTopDown y: CGFloat, height: CGFloat) -> CGFloat {
-  let primary = NSScreen.screens.first ?? NSScreen.main!
-  return primary.frame.maxY - y - height
-}
-
+// The pet page works in logical (points, i.e. CSS px) coordinates relative to the top-left corner
+// of the screen the window sits on: x to the right, y downwards. Every screen has its own origin,
+// so walking stays on the display the pet was dragged to.
 func primaryFrame() -> NSRect {
   (NSScreen.screens.first ?? NSScreen.main!).frame
 }
 
-func clampOrigin(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) -> NSPoint {
-  let frame = primaryFrame()
+func currentScreen() -> NSScreen {
+  win?.screen ?? NSScreen.main ?? NSScreen.screens.first!
+}
+
+func currentScreenFrame() -> NSRect {
+  currentScreen().frame
+}
+
+func clampOrigin(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, within frame: NSRect) -> NSPoint {
   var cx = max(frame.minX, min(x, frame.minX + frame.width - w))
   var cy = max(frame.minY, min(y, frame.minY + frame.height - h - 36))
   if cx < frame.minX { cx = frame.minX }
@@ -55,16 +53,58 @@ func clampOrigin(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) -> NSPoint {
   return NSPoint(x: cx, y: cy)
 }
 
+func clampOrigin(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat) -> NSPoint {
+  clampOrigin(x: x, y: y, w: w, h: h, within: currentScreenFrame())
+}
+
+// Bounding box of every screen: dragging may cross from one display to another.
+func unionFrame() -> NSRect {
+  var result = primaryFrame()
+  for screen in NSScreen.screens {
+    result = result.union(screen.frame)
+  }
+  return result
+}
+
 func evalJS(_ script: String) {
   web.evaluateJavaScript(script, completionHandler: nil)
 }
 
+func sendDisplayInfo() {
+  let frame = currentScreenFrame()
+  let sw = Int((frame.width + 0.5).rounded(.down))
+  let sh = Int((frame.height + 0.5).rounded(.down))
+  // The screen's origin identifies the display across a restart.
+  evalJS("window.__onHostDisplay && window.__onHostDisplay(\(sw), \(sh), \(Int(frame.minX)), \(Int(frame.minY)));")
+}
+
+// placeOnScreen moves the window to (x, y) (top-down, logical) on the screen whose origin is
+// (originX, originY), falling back to the current screen when that display is gone.
+func placeOnScreen(x: CGFloat, topDownYValue y: CGFloat, screenOrigin originX: CGFloat?, originY: CGFloat?) {
+  var screen = currentScreen()
+  if let ox = originX, let oy = originY {
+    for candidate in NSScreen.screens where candidate.frame.minX == ox && candidate.frame.minY == oy {
+      screen = candidate
+      break
+    }
+  }
+  let frame = screen.frame
+  let h = win.frame.height
+  let cocoaY = frame.minY + (frame.height - y - h)
+  let origin = clampOrigin(x: frame.minX + x, y: cocoaY, w: win.frame.width, h: h, within: frame)
+  win.setFrameOrigin(origin)
+  reportPosition()
+}
+
 func reportPosition() {
   guard let f = win?.frame else { return }
-  let lx = Int((f.origin.x + 0.5).rounded(.down))
-  let ly = Int((topDownY(fromCocoa: f.origin.y, height: f.height) + 0.5).rounded(.down))
+  let frame = currentScreenFrame()
+  let lx = Int((f.origin.x - frame.minX + 0.5).rounded(.down))
+  let ly = Int((frame.maxY - f.maxY + 0.5).rounded(.down))
   let bw = Int((f.width + 0.5).rounded(.down))
   let bh = Int((f.height + 0.5).rounded(.down))
+  // Display first: the page stamps the saved position with the screen origin it reports.
+  sendDisplayInfo()
   evalJS("window.__onHostMoved && window.__onHostMoved(\(lx), \(ly), \(bw), \(bh));")
 }
 
@@ -86,7 +126,8 @@ func startDrag() {
       x: dragStartOrigin.x + (p.x - dragStartMouse.x),
       y: dragStartOrigin.y + (p.y - dragStartMouse.y),
       w: win.frame.width,
-      h: win.frame.height)
+      h: win.frame.height,
+      within: unionFrame())
     win.setFrameOrigin(target)
   }
 }
@@ -101,16 +142,19 @@ func resizeWindow(width: CGFloat, height: CGFloat, anchorBottom: Bool) {
 }
 
 func moveWindow(x: CGFloat, topDownYValue y: CGFloat) {
+  let frame = currentScreenFrame()
   let h = win.frame.height
-  let origin = clampOrigin(x: x, y: cocoaY(fromTopDown: y, height: h), w: win.frame.width, h: h)
+  // y arrives top-down relative to the screen; Cocoa's origin is bottom-up.
+  let cocoaY = frame.minY + (frame.height - y - h)
+  let origin = clampOrigin(x: frame.minX + x, y: cocoaY, w: win.frame.width, h: h)
   win.setFrameOrigin(origin)
 }
 
 func resetPosition() {
-  let frame = primaryFrame()
+  let frame = currentScreenFrame()
   let h = win.frame.height
   let origin = clampOrigin(
-    x: frame.minX + frame.width - win.frame.width - 28,
+    x: frame.maxX - win.frame.width - 28,
     y: frame.minY + 64,
     w: win.frame.width,
     h: h)
@@ -129,7 +173,18 @@ func handleHostMessage(_ raw: String) {
     return 0
   }
 
+  var screenOriginX: CGFloat?
+  var screenOriginY: CGFloat?
+  if let screen = obj["screen"] as? [Any], screen.count == 2 {
+    screenOriginX = (screen[0] as? NSNumber).map { CGFloat(truncating: $0) }
+    screenOriginY = (screen[1] as? NSNumber).map { CGFloat(truncating: $0) }
+  }
+
   switch type {
+  case "hello":
+    reportPosition()
+  case "place":
+    placeOnScreen(x: num("x"), topDownYValue: num("y"), screenOrigin: screenOriginX, originY: screenOriginY)
   case "drag":
     startDrag()
   case "resize":
@@ -150,8 +205,15 @@ func handleHostMessage(_ raw: String) {
 
 // ---- cursor gaze loop ------------------------------------------------------------------------
 
+var lastScreenID: ObjectIdentifier?
+
 func gazeTick() {
   guard win != nil, web != nil else { return }
+  let screenID = ObjectIdentifier(currentScreen())
+  if lastScreenID != screenID {
+    lastScreenID = screenID
+    reportPosition()
+  }
   let pt = NSEvent.mouseLocation
   let f = win.frame
   let inside = f.contains(pt)
